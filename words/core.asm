@@ -2922,42 +2922,47 @@ literal_as_word:
                 .word push_inline_literal               ; 30S
 
                 jsr cmpl_by_limit2
-                bcc +                           ; C=0 if inlined
+                bcc literal_poke_word           ; C=0 if inlined
                 jsr w_comma
                 sec                             ; tell w_two_literal we didn't inline
                 rts
 
 literal_compile_cmpl_byte:
                 jsr cmpl_by_limit2
-                bcc +                           ; C=0 if inlined
+                bcc literal_poke_byte           ; C=0 if inlined
                 jsr w_c_comma
                 sec                             ; tell w_two_literal we didn't inline
                 rts
 
-+
-                ; The template we compiled looks like `[ldy #<MSB>] lda #<LSB> ...`
-                ; skipping the `ldy` if the MSB is zero.
-                ; But we still need to poke in the values for MSB (if non-zero) and LSB.
-                ; We'll temporarily rewind CP by a page (256 bytes)
-                ; so that we can poke into the template using Y indexing
-
-                ; Set up to poke at the MSB in the word template, which we'll skip
-                ; if we find the MSB is zero.
+                ; The word template looks like `ldy #<MSB> lda #<LSB> ...` and
+                ; the byte template like `lda #<LSB> ...` (no `ldy`).
+                ; We temporarily rewind CP by a page (256 bytes) so that we
+                ; can poke into the just-compiled template using Y indexing.
 
                 ; Sanity check that the two templates differ by exactly two bytes
                 .cerror template_push_word_tos_size != template_push_byte_tos_size + 2
 
-                ; The MSB is the second byte of the word template, i.e. at offset -size+1
-                ; which we'll index as (CP-256) + (256-size+1).
+literal_poke_word:
+                ; Word template: always poke the MSB, even if it is zero, since
+                ; callers like VALUE use the word template for byte-sized values
+                ; and the template's `ldy #` placeholder must not leak through.
+                ; The MSB is the second byte of the word template, i.e. at
+                ; offset -size+1 which we index as (CP-256) + (256-size+1).
                 ldy #256-template_push_word_tos_size+1
                 dec cp+1                        ; rewind one page to CP-256
-
                 lda 1,x
-                beq +                           ; skip MSB if it's zero
                 sta (cp),y                      ; poke MSB into `ldy #<MSB>`
-+
-                iny                             ; Either way, the LSB is two bytes further along
+                iny                             ; the LSB is two bytes further along
                 iny
+                bra literal_poke_lsb
+
+literal_poke_byte:
+                ; Byte template: only the LSB operand, the second byte of the
+                ; byte template, i.e. at offset -size+1.
+                ldy #256-template_push_byte_tos_size+1
+                dec cp+1                        ; rewind one page to CP-256
+
+literal_poke_lsb:
                 lda 0,x
                 sta (cp),y                      ; poke LSB into `lda #<LSB>`
                 inc cp+1                        ; reset HERE
